@@ -1,0 +1,43 @@
+# .gitignore —— unicodex Python SDK 子仓库的忽略清单。
+#
+# 该 SDK 作为独立子仓库单独开源（独立 git init），此文件确保构建产物、
+# 打包中间件与本地缓存不被提交进版本控制。
+
+# ---- 字节码与缓存（Python bytecode / caches）----
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- 打包 / 构建产物（packaging & build artifacts）----
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+wheels/
+
+# ---- 虚拟环境（virtual environments）----
+.venv/
+venv/
+env/
+
+# ---- 覆盖率与测试输出（coverage & test output）----
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# ---- 操作系统文件（OS junk）----
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ---- IDE / 编辑器（IDE / editors）----
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
