@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 """
 constants.py —— Unicodex SDK 的量化常量（Quantified constants）。
 

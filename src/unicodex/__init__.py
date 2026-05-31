@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 """
 unicodex —— Unicodex (.ucx) 只读阅读器 SDK（Python）。
 

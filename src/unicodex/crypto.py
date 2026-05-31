@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 """
 crypto.py —— UCXE 加密容器解析与解密（Decryption）。
 

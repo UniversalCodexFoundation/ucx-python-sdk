@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 #
 # pyproject.toml —— unicodex Python SDK 的包清单（package manifest）。
 #
@@ -14,7 +14,7 @@ version = "0.4.0"
 description = "Unicodex (.ucx) read-only reader SDK: parse, integrity (BLAKE3), Ed25519 dual-layer signature verification, and UCXE decryption."
 readme = "README.md"
 requires-python = ">=3.10"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 authors = [{ name = "Unicodex Team" }]
 keywords = ["unicodex", "ucx", "ebook", "novel", "blake3", "ed25519", "decryption"]
 classifiers = [
@@ -26,7 +26,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Security :: Cryptography",
 ]
-# 注意：license 通过上方 SPDX 表达式 "MIT OR Apache-2.0" 声明（PEP 639）。
+# 注意：license 通过上方 SPDX 表达式 "MIT" 声明（PEP 639）。
 # 不再使用已废弃的 "License :: OSI Approved :: ..." classifiers。
 
 # 运行时依赖：

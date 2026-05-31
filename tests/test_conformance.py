@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 """
 test_conformance.py —— SDK-API.md §8 一致性测试 T1–T10。
 

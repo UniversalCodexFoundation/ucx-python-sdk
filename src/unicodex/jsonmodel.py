@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 """
 jsonmodel.py —— codex.json / struct.json 的宽松反序列化。
 

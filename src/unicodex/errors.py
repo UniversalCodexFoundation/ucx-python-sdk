@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 """
 errors.py —— Unicodex SDK 统一错误模型（Error model）。
 

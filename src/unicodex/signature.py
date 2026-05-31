@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 """
 signature.py —— Ed25519 双层签名验证（Signature verification）。
 

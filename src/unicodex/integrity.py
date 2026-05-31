@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: MIT
 """
 integrity.py —— BLAKE3 完整性校验（Integrity verification）。
 

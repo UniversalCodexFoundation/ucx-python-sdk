@@ -1,0 +1,84 @@
+# Unicodex Python SDK -- CI Pipeline
+# Unicodex Python SDK -- CI 持续集成流水线
+#
+# This workflow runs on every push/PR to main/master.
+# 本工作流在每次推送/PR 到 main/master 分支时运行。
+#
+# Jobs: test, lint (ruff check + ruff format)
+# 任务: 测试, lint (ruff 检查 + ruff 格式检查)
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+# Minimal permissions -- read-only access to repository contents.
+# 最小权限 -- 仅读取仓库内容。
+permissions:
+  contents: read
+
+# Cancel redundant runs on the same ref (e.g. rapid pushes).
+# 取消同一 ref 上的冗余运行（例如快速连续推送）。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # -----------------------------------------------------------
+  # Test -- install the package with test extras and run pytest.
+  # 测试 -- 安装带有测试依赖的包并运行 pytest。
+  # -----------------------------------------------------------
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      # Checkout the repository.
+      # 检出仓库代码。
+      - uses: actions/checkout@v6
+
+      # Set up Python 3.12.
+      # 安装 Python 3.12。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Install the package in editable mode with test dependencies.
+      # 以可编辑模式安装包及其测试依赖。
+      - name: Install dependencies
+        run: pip install -e ".[test]"
+
+      # Run the test suite via pytest.
+      # 通过 pytest 运行测试套件。
+      - name: Run tests
+        run: pytest
+
+  # -----------------------------------------------------------
+  # Lint -- check code quality and formatting with Ruff.
+  # Lint -- 使用 Ruff 检查代码质量和格式。
+  # -----------------------------------------------------------
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Install the Ruff linter / formatter.
+      # 安装 Ruff 代码检查器 / 格式化工具。
+      - name: Install Ruff
+        run: pip install ruff
+
+      # Run Ruff linting rules.
+      # 运行 Ruff 代码检查规则。
+      - name: Ruff check
+        run: ruff check .
+
+      # Verify code formatting matches Ruff's style.
+      # 验证代码格式符合 Ruff 的风格要求。
+      - name: Ruff format check
+        run: ruff format --check .

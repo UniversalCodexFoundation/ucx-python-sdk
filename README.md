@@ -229,4 +229,4 @@ pytest
 
 ## 许可证
 
-MIT OR Apache-2.0（与父项目一致），见 [LICENSE](./LICENSE)。
+MIT（与父项目一致），见 [LICENSE](./LICENSE)。
