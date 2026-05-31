@@ -16,6 +16,7 @@ signature.py —— Ed25519 双层签名验证（Signature verification）。
 from __future__ import annotations
 
 import base64
+import hmac as _hmac_mod
 import struct
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -178,7 +179,10 @@ def verify_layer1(
             # 1) 比对 manifest digest。
             sf_text = sf.decode("utf-8")
             digest_in_sf = _sf_manifest_digest(sf_text)
-            digest_matches = digest_in_sf == manifest_digest
+            # 常量时间比较，防止计时侧信道泄漏 manifest 摘要。
+            digest_matches = _hmac_mod.compare_digest(
+                digest_in_sf or "", manifest_digest
+            )
 
             # 2) 解析 .EC，验 Ed25519 over .SF 原始字节。
             sig, cert_der = _parse_ec_blob(ec)
@@ -197,7 +201,10 @@ def verify_layer1(
             cert_pem_match = True
             if pem is not None:
                 pem_cert = x509.load_pem_x509_certificate(pem)
-                cert_pem_match = _cert_der(pem_cert) == cert_der
+                # 常量时间比较，防止计时侧信道泄漏证书 DER 内容。
+                cert_pem_match = _hmac_mod.compare_digest(
+                    _cert_der(pem_cert), cert_der
+                )
 
             res.cert_der = cert_der
             res.subject_cn = _cert_subject_cn(cert)
@@ -323,7 +330,14 @@ def verify_layer2(raw: bytes) -> tuple[bool, bool, list[_L2Signer]]:
         o += 4
         if pair_id != C.L2_PAIR_ID:
             return (True, False, [])
-        signers_data = block[o:o + (pair_size - 4)]
+        # pair_size 必须 >= 4，否则 pair_size - 4 下溢导致切片越界。
+        if pair_size < 4:
+            return (True, False, [])
+        # pair_size 不应超过剩余 block 数据长度（防止畸形数据导致越界读取）。
+        signers_data_len = pair_size - 4
+        if signers_data_len > block_size:
+            return (True, False, [])
+        signers_data = block[o:o + signers_data_len]
 
         # 解析 signers_data（参考实现：单签名者 blob）。
         so = 0
@@ -368,11 +382,22 @@ def verify_layer2(raw: bytes) -> tuple[bool, bool, list[_L2Signer]]:
         cd_and_eocd = raw[cd_offset:]
         original = bytearray(entries + cd_and_eocd)
         new_eocd = original.rfind(b"PK\x05\x06")
+        # 对 rfind 结果进行额外校验：验证 comment_length 字段与文件末尾的
+        # 距离一致，防止 ZIP 注释中嵌入的 PK\x05\x06 被误匹配。
         if new_eocd >= 0:
-            struct.pack_into("<I", original, new_eocd + 16, cd_offset - block_size)
+            _EOCD_MIN = 22
+            if new_eocd + _EOCD_MIN <= len(original):
+                comment_len = struct.unpack_from("<H", original, new_eocd + 20)[0]
+                if new_eocd + _EOCD_MIN + comment_len == len(original):
+                    struct.pack_into("<I", original, new_eocd + 16, cd_offset - block_size)
+                else:
+                    new_eocd = -1  # 误匹配，标记为未找到
+            else:
+                new_eocd = -1
         protected = bytes(original)
         recomputed = _chunked_top_digest(protected)
-        digest_matches = recomputed == stored_digest
+        # 常量时间比较，防止计时侧信道泄漏摘要内容。
+        digest_matches = _hmac_mod.compare_digest(recomputed, stored_digest)
         valid = valid and digest_matches
 
         # c) 证书。

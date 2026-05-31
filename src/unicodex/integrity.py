@@ -14,6 +14,7 @@ BLAKE3 → 32 原始字节 → 标准 Base64(padded)，与 manifest 中的 diges
 from __future__ import annotations
 
 import base64
+import hmac
 from typing import Callable
 
 import blake3
@@ -49,7 +50,8 @@ def verify_integrity(
             actual = blake3_base64(data)
         except Exception:  # noqa: BLE001 - 缺失/读取失败一律记为 invalid
             actual = ""
-        valid = actual == expected
+        # 使用常量时间比较，防止计时侧信道泄漏摘要信息。
+        valid = hmac.compare_digest(actual, expected)
         if not valid:
             all_valid = False
         entries.append(

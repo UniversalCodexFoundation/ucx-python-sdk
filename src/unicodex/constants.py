@@ -79,6 +79,8 @@ ARGON2_MAX_MEM_KIB: int = 4194304
 ARGON2_MIN_TIME: int = 2
 ARGON2_MAX_TIME: int = 100
 ARGON2_MIN_PARALLELISM: int = 1
+# 参考 Argon2 C 库中 parallelism 为 uint8，上限 255。
+ARGON2_MAX_PARALLELISM: int = 255
 
 PBKDF2_DEFAULT_ITERS: int = 600000
 # 解析时拒绝越界（UCX-FORMAT.md §8.2）。
@@ -93,6 +95,8 @@ PBKDF2_MAX_ITERS: int = 10000000
 CHUNK_THRESHOLD: int = 67108864  # 明文 > 64 MiB 才分块（严格 >）
 CHUNK_SIZE: int = 1048576        # 1 MiB
 # 子 nonce = base_nonce[0..8] ‖ u32_be(chunk_index)
+# 分块 AEAD 解密时允许的最大块数（防止恶意 chunk_count 导致 DoS）。
+MAX_CHUNK_COUNT: int = 16777216
 
 
 # ---------------------------------------------------------------------------

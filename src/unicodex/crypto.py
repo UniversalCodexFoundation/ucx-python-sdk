@@ -175,6 +175,9 @@ def _validate_kdf_params(kdf: int, params: bytes) -> tuple[int, ...]:
             raise DecryptionError()
         if parallelism < C.ARGON2_MIN_PARALLELISM:
             raise DecryptionError()
+        # Argon2 参考 C 实现中 parallelism 为 uint8，上限 255。
+        if parallelism > C.ARGON2_MAX_PARALLELISM:
+            raise DecryptionError()
         return (mem_kib, time_cost, parallelism)
     if kdf == C.KDF_PBKDF2_HMAC_SHA256:
         (iterations,) = struct.unpack("<I", params)
@@ -288,6 +291,14 @@ def _decrypt_aead_chunked(hdr: _UcxeHeader, key: bytes) -> bytes:
     stream = hdr.ciphertext
     try:
         (chunk_count,) = struct.unpack_from("<I", stream, 0)
+        # 分块数量上限校验：防止恶意构造的 chunk_count 导致拒绝服务。
+        if chunk_count > C.MAX_CHUNK_COUNT:
+            raise DecryptionError()
+        # 额外校验：chunk_count 不应超过剩余数据能容纳的块数
+        # （每块至少 4 字节 ct_size + 16 字节 tag = 20 字节）。
+        remaining = len(stream) - 4
+        if remaining > 0 and chunk_count > remaining // 20:
+            raise DecryptionError()
         off = 4
         base = hdr.iv
         # 构造 chunk_aad = file_aad ‖ u32_le(chunk_count)。
