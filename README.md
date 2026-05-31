@@ -1,4 +1,6 @@
-<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- SPDX-License-Identifier: MIT -->
+
+[English](README_en.md) | 中文
 
 # unicodex (Python SDK)
 
