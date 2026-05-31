@@ -74,6 +74,49 @@ class Publisher:
 
 
 @dataclass
+class Description:
+    """作品简介（codex.json ``description``）。所有字段可选。"""
+
+    short: Optional[str] = None
+    long: Optional[str] = None
+
+
+@dataclass
+class Rights:
+    """权利与许可声明（codex.json ``rights``）。所有字段可选。"""
+
+    statement: Optional[str] = None
+    license: Optional[str] = None
+
+
+@dataclass
+class Dates:
+    """ISO-8601 日期集合（codex.json ``dates``）。所有字段可选。"""
+
+    created: Optional[str] = None
+    published: Optional[str] = None
+    modified: Optional[str] = None
+
+
+@dataclass
+class Rating:
+    """分级信息（codex.json ``rating``）。``system`` 和 ``value`` 必填（若 Rating 对象存在）。"""
+
+    system: str
+    value: str
+
+
+@dataclass
+class FileVersion:
+    """文件级版本信息（codex.json ``file_version``）。所有字段可选。"""
+
+    version: Optional[str] = None
+    revision: Optional[int] = None
+    released_at: Optional[str] = None
+    changelog: Optional[str] = None
+
+
+@dataclass
 class Codex:
     """
     作品元数据（metadata/codex.json，对齐 SDK-API.md §3 的 ``Codex``）。
@@ -97,12 +140,12 @@ class Codex:
     tags: Optional[list[str]] = None
     status: Optional[str] = None  # ongoing|completed|hiatus|abandoned|draft
     word_count: Optional[int] = None
-    description: Optional[dict[str, Any]] = None  # { short?, long? }
-    rights: Optional[dict[str, Any]] = None       # { statement?, license? }
-    dates: Optional[dict[str, Any]] = None        # { created?, published?, modified? }
+    description: Optional[Description] = None
+    rights: Optional[Rights] = None
+    dates: Optional[Dates] = None
     cover: Optional[str] = None
-    rating: Optional[dict[str, Any]] = None       # { system, value }
-    file_version: Optional[dict[str, Any]] = None
+    rating: Optional[Rating] = None
+    file_version: Optional[FileVersion] = None
 
 
 # ---------------------------------------------------------------------------

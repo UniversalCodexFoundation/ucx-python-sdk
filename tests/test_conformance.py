@@ -115,8 +115,12 @@ def test_t5_verify_signed(expected: dict) -> None:
     signer = result.signers[0]
     assert signer.signer_id == sig["signer_id"]
     assert signer.subject_cn == sig["subject_cn"]
+    # 注意：expected.json 使用键名 "fingerprint_sha256"，但实际值是 BLAKE3 指纹。
+    # 键名是历史遗留的误导性命名（见审计报告建议重命名为 fingerprint_blake3）。
     assert signer.fingerprint == sig["fingerprint_sha256"]
+    # certType 必须为 "self-signed"（来自 expected.json 的 cert_type 字段）。
     assert signer.cert_type == sig["cert_type"]
+    assert signer.cert_type == "self-signed"
 
 
 # ---------------------------------------------------------------------------

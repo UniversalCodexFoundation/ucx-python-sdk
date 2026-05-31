@@ -233,8 +233,28 @@ class _L2Signer:
 
 
 def _find_eocd(raw: bytes) -> int:
-    """反向扫描 EOCD（PK\\x05\\x06），返回其偏移；找不到返回 -1。"""
-    return raw.rfind(b"PK\x05\x06")
+    """
+    反向扫描 EOCD（PK\\x05\\x06），返回其偏移；找不到返回 -1。
+
+    与简单的 rfind 不同，此实现额外校验 EOCD 的 comment_length 字段
+    与文件末尾的距离一致。这防止 ZIP 注释中嵌入的 PK\\x05\\x06 被误匹配
+    （对齐 Go SDK 的 findEOCD 行为，修复审计报告 4.2.2）。
+    """
+    _EOCD_MIN_LEN = 22
+    if len(raw) < _EOCD_MIN_LEN:
+        return -1
+    sig = b"PK\x05\x06"
+    # EOCD 注释最长 65535，故从末尾向前最多扫 22 + 65535 字节。
+    max_scan = _EOCD_MIN_LEN + 0xFFFF
+    start = len(raw) - _EOCD_MIN_LEN
+    lowest = max(0, len(raw) - max_scan)
+    for i in range(start, lowest - 1, -1):
+        if raw[i:i + 4] == sig:
+            # 校验 comment_length 字段与文件末尾的一致性。
+            comment_len = struct.unpack_from("<H", raw, i + 20)[0]
+            if i + _EOCD_MIN_LEN + comment_len == len(raw):
+                return i
+    return -1
 
 
 def _chunked_top_digest(protected: bytes) -> bytes:

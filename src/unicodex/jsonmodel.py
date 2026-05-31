@@ -17,8 +17,13 @@ from .errors import ParseError
 from .models import (
     Codex,
     Creator,
+    Dates,
+    Description,
+    FileVersion,
     Identifier,
     Publisher,
+    Rating,
+    Rights,
     Series,
     Structure,
     StructureNode,
@@ -105,6 +110,55 @@ def parse_codex(obj: dict[str, Any]) -> Codex:
                 signature_ref=p.get("signature_ref"),
             )
 
+    # 可选：description -> Description dataclass
+    description = None
+    if isinstance(obj.get("description"), dict):
+        d = obj["description"]
+        description = Description(
+            short=d.get("short"),
+            long=d.get("long"),
+        )
+
+    # 可选：rights -> Rights dataclass
+    rights = None
+    if isinstance(obj.get("rights"), dict):
+        r = obj["rights"]
+        rights = Rights(
+            statement=r.get("statement"),
+            license=r.get("license"),
+        )
+
+    # 可选：dates -> Dates dataclass
+    dates = None
+    if isinstance(obj.get("dates"), dict):
+        dt = obj["dates"]
+        dates = Dates(
+            created=dt.get("created"),
+            published=dt.get("published"),
+            modified=dt.get("modified"),
+        )
+
+    # 可选：rating -> Rating dataclass（system 和 value 在 Rating 存在时必填）
+    rating = None
+    if isinstance(obj.get("rating"), dict):
+        rt = obj["rating"]
+        if "system" in rt and "value" in rt:
+            rating = Rating(
+                system=rt["system"],
+                value=rt["value"],
+            )
+
+    # 可选：file_version -> FileVersion dataclass
+    file_version = None
+    if isinstance(obj.get("file_version"), dict):
+        fv = obj["file_version"]
+        file_version = FileVersion(
+            version=fv.get("version"),
+            revision=fv.get("revision"),
+            released_at=fv.get("released_at"),
+            changelog=fv.get("changelog"),
+        )
+
     return Codex(
         ucx_id=ucx_id,
         title=title,
@@ -119,12 +173,12 @@ def parse_codex(obj: dict[str, Any]) -> Codex:
         tags=obj.get("tags"),
         status=obj.get("status"),
         word_count=obj.get("word_count"),
-        description=obj.get("description"),
-        rights=obj.get("rights"),
-        dates=obj.get("dates"),
+        description=description,
+        rights=rights,
+        dates=dates,
         cover=obj.get("cover"),
-        rating=obj.get("rating"),
-        file_version=obj.get("file_version"),
+        rating=rating,
+        file_version=file_version,
     )
 
 

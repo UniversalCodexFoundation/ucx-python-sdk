@@ -276,16 +276,23 @@ def _decrypt_aead_chunked(hdr: _UcxeHeader, key: bytes) -> bytes:
     field #10 的 IV 是 12 字节 base nonce；field #12 是序列化的 chunk stream：
         [ chunk_count : u32 LE ]
         repeat: [ ct_size : u32 LE ][ ciphertext ][ tag : 16 ]
-    每块 nonce = base[0..8] ‖ u32_be(chunk_index)，AAD 为文件级 AAD。
+    每块 nonce = base[0..8] ‖ u32_be(chunk_index)。
+
+    chunk_aad = file_aad ‖ u32_le(chunk_count)：将总块数绑定到 AAD，
+    防止攻击者通过截断尾部分块并篡改 chunk_count 来产生被截断的明文
+    而不被检测（anti-truncation，对齐 Rust ucx-crypto/src/chunked.rs:135-140）。
     """
     if len(hdr.iv) != C.AEAD_NONCE_LEN:
         raise DecryptionError()
-    aad = _build_aead_aad(hdr)
+    file_aad = _build_aead_aad(hdr)
     stream = hdr.ciphertext
     try:
         (chunk_count,) = struct.unpack_from("<I", stream, 0)
         off = 4
         base = hdr.iv
+        # 构造 chunk_aad = file_aad ‖ u32_le(chunk_count)。
+        # 将总块数绑定到每个分块的 AEAD 认证数据中，防止截断攻击。
+        chunk_aad = file_aad + struct.pack("<I", chunk_count)
         out = bytearray()
         for idx in range(chunk_count):
             (ct_size,) = struct.unpack_from("<I", stream, off)
@@ -300,7 +307,8 @@ def _decrypt_aead_chunked(hdr: _UcxeHeader, key: bytes) -> bytes:
             off += C.GCM_TAG_LEN
             # 子 nonce = base[0..8] ‖ u32_be(idx)
             nonce = base[:8] + struct.pack(">I", idx)
-            out += _aead_decrypt(hdr.algo, key, nonce, ct + tag, aad)
+            # 使用 chunk_aad（含 chunk_count）而非仅 file_aad。
+            out += _aead_decrypt(hdr.algo, key, nonce, ct + tag, chunk_aad)
         return bytes(out)
     except DecryptionError:
         raise
@@ -309,13 +317,35 @@ def _decrypt_aead_chunked(hdr: _UcxeHeader, key: bytes) -> bytes:
 
 
 def _pkcs7_unpad(data: bytes, block_size: int = 16) -> bytes:
-    """PKCS#7 去填充（常量级校验，失败抛 DecryptionError）。"""
+    """
+    PKCS#7 去填充（常量时间校验，失败抛 DecryptionError）。
+
+    使用常量时间校验：即使 HMAC-EtM 在此之前以常量时间验证了完整性，
+    此处仍避免基于填充值的分支，作为纵深防御（defense-in-depth）。
+    """
     if len(data) == 0 or len(data) % block_size != 0:
         raise DecryptionError()
     pad = data[-1]
+    # 常量时间检查 pad 合法性：1 <= pad <= block_size。
+    # good 为 0 表示有效（累积 XOR/OR 差异），非 0 表示无效。
+    good = 0
+    # 如果 pad == 0 或 pad > block_size 则标记为失败。
+    # 使用位运算：pad - 1 在 pad == 0 时下溢为 0xFF（unsigned 8-bit 语义），
+    # 但 Python int 不会下溢，所以显式判断。
     if pad < 1 or pad > block_size:
+        # 仍遍历所有填充字节以保持常量时间。
+        for i in range(block_size):
+            _ = data[len(data) - 1 - i]
         raise DecryptionError()
-    if data[-pad:] != bytes([pad]) * pad:
+    # 常量时间校验所有填充字节一致。
+    for i in range(block_size):
+        # 仅当 i < pad 时需要校验 data[-1-i] == pad。
+        b = data[len(data) - 1 - i]
+        # in_pad = 1 if i < pad else 0（用位运算模拟）。
+        in_pad = 1 if i < pad else 0
+        # 如果在填充范围内且字节不等于 pad，则累积差异。
+        good |= in_pad * (b ^ pad)
+    if good != 0:
         raise DecryptionError()
     return data[:-pad]
 
@@ -352,6 +382,18 @@ def _decrypt_cbc(hdr: _UcxeHeader, key: bytes) -> bytes:
     return _pkcs7_unpad(padded, 16)
 
 
+def _zero_bytearray(ba: bytearray) -> None:
+    """
+    尽力清零 bytearray 中的密钥材料（best-effort key zeroization）。
+
+    在 CPython 中 bytearray 的底层 buffer 可被直接覆写，
+    因此循环清零是有效的。对不可变 bytes 对象无法清零，
+    故密钥应尽量使用 bytearray 持有。
+    """
+    for i in range(len(ba)):
+        ba[i] = 0
+
+
 def decrypt_with_key(ucxe: bytes, key: bytes) -> bytes:
     """
     直接密钥模式解密（KDF=None）。``key`` 为 32 字节。
@@ -369,7 +411,7 @@ def decrypt_with_key(ucxe: bytes, key: bytes) -> bytes:
     if hdr.algo == C.ALGO_AES_256_CBC:
         # 直接密钥模式拒绝 CBC（需 enc+mac 共 64 字节）。
         raise DecryptionError()
-
+    # 注意：直接密钥模式下 key 由调用方拥有，不在此清零。
     if hdr.chunked:
         return _decrypt_aead_chunked(hdr, key)
     return _decrypt_aead_nonchunked(hdr, key)
@@ -381,6 +423,7 @@ def decrypt_with_passphrase(ucxe: bytes, passphrase: str) -> bytes:
 
     流程：NFC 归一化口令 → KDF 派生密钥（AEAD 32 字节 / CBC 64 字节）→
     解密。任何失败折叠为 :class:`DecryptionError`。
+    解密完成后（无论成功与否）清零派生密钥材料（best-effort）。
     """
     hdr = _parse_ucxe(ucxe)
     if hdr.kdf == C.KDF_NONE:
@@ -388,12 +431,17 @@ def decrypt_with_passphrase(ucxe: bytes, passphrase: str) -> bytes:
         raise DecryptionError()
 
     out_len = 64 if hdr.algo == C.ALGO_AES_256_CBC else 32
-    key = _derive_key(passphrase, hdr, out_len)
+    # 派生密钥存入 bytearray 以便后续清零。
+    derived = bytearray(_derive_key(passphrase, hdr, out_len))
 
-    if hdr.algo == C.ALGO_AES_256_CBC:
-        # CBC 永不分块。
-        return _decrypt_cbc(hdr, key)
+    try:
+        if hdr.algo == C.ALGO_AES_256_CBC:
+            # CBC 永不分块。
+            return _decrypt_cbc(hdr, bytes(derived))
 
-    if hdr.chunked:
-        return _decrypt_aead_chunked(hdr, key)
-    return _decrypt_aead_nonchunked(hdr, key)
+        if hdr.chunked:
+            return _decrypt_aead_chunked(hdr, bytes(derived))
+        return _decrypt_aead_nonchunked(hdr, bytes(derived))
+    finally:
+        # 无论解密成功与否，清零派生密钥材料（best-effort）。
+        _zero_bytearray(derived)

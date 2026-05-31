@@ -20,6 +20,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import unicodedata
 import zipfile
 from typing import Optional
 
@@ -41,6 +42,90 @@ from .models import (
 # {SIGNER} 命名约束：[A-Z0-9_]{1,32}。
 _SIGNER_RE = re.compile(r"^[A-Z0-9_]{1,32}$")
 
+# ---------------------------------------------------------------------------
+# Zip-Slip 路径安全验证（UCX-FORMAT.md Security Requirements section 3）
+# ---------------------------------------------------------------------------
+
+# Windows 保留设备名（大写形式），在 ZIP 条目路径的任何段中都不允许出现。
+# 匹配规则：段名去掉扩展名后（如 "CON.txt" 的 stem 为 "CON"）仍然命中也被拒绝。
+_WINDOWS_RESERVED: frozenset[str] = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+})
+
+
+def validate_safe_path(path: str) -> None:
+    """
+    验证 ZIP 条目名是否为安全的相对路径。
+
+    实现对齐 Rust ucx-types/src/path_safety.rs::validate_safe_relative_path。
+    拒绝以下路径：
+      1. 空字符串
+      2. 任何码点 < 0x20 的控制字符（包括 NUL）
+      3. 含反斜杠 '\\\\'
+      4. 以 '/' 开头（POSIX 绝对路径）
+      5. 第二个字符为 ':' 且第一个字符是 ASCII 字母（Windows 驱动器前缀如 "C:/"）
+      6. 任何段（按 '/' 切分）为 ".."（父目录遍历）
+      7. 任何段匹配 Windows 保留设备名（不区分大小写；去掉扩展名后再匹配）
+      8. 任何段以 '.' 或 ' ' 结尾（但单独的 "." 段被允许）
+
+    对每个 ZIP 条目名调用此函数，不通过则拒绝整个归档。
+
+    :raises InvalidFormat: 路径不安全。
+    """
+    # 规则 1：拒绝空字符串。
+    if not path:
+        raise InvalidFormat("路径为空")
+
+    # 规则 2：拒绝包含控制字符（码点 < 0x20）的路径。
+    for ch in path:
+        if ord(ch) < 0x20:
+            raise InvalidFormat(f"路径含控制字符 U+{ord(ch):04X}")
+
+    # 规则 3：拒绝含反斜杠的路径。
+    if "\\" in path:
+        raise InvalidFormat("路径含反斜杠")
+
+    # 规则 4：拒绝以 '/' 开头的绝对路径。
+    if path.startswith("/"):
+        raise InvalidFormat("路径以 '/' 开头（绝对路径）")
+
+    # 规则 5：拒绝 Windows 驱动器前缀（如 "C:/"）。
+    if len(path) >= 2 and path[1] == ":":
+        first = path[0]
+        if first.isascii() and first.isalpha():
+            raise InvalidFormat("路径含 Windows 驱动器前缀")
+
+    # 按 '/' 切分为段，逐段校验。
+    segments = path.split("/")
+    for seg in segments:
+        # 空段（如路径含 "//"）可忽略（ZIP 规范允许）。
+        if not seg:
+            continue
+
+        # 规则 6：拒绝 ".." 段（父目录遍历）。
+        if seg == "..":
+            raise InvalidFormat("路径含 '..' 遍历段")
+
+        # 规则 7：Windows 保留设备名（不区分大小写）。
+        upper = seg.upper()
+        if upper in _WINDOWS_RESERVED:
+            raise InvalidFormat(f"路径段 {seg!r} 是 Windows 保留设备名")
+        # 去掉扩展名后再检查（如 "CON.txt" 的 stem 为 "CON"）。
+        dot_idx = upper.rfind(".")
+        if dot_idx > 0:
+            stem = upper[:dot_idx]
+            if stem in _WINDOWS_RESERVED:
+                raise InvalidFormat(
+                    f"路径段 {seg!r}（stem {stem!r}）是 Windows 保留设备名"
+                )
+
+        # 规则 8：段以 '.' 或 ' ' 结尾（但单独的 "." 被允许）。
+        if seg != ".":
+            if seg.endswith(".") or seg.endswith(" "):
+                raise InvalidFormat(f"路径段 {seg!r} 以 '.' 或空格结尾")
+
 
 class UcxArchive:
     """
@@ -48,6 +133,12 @@ class UcxArchive:
 
     构造时已解析 codex / structure / manifest；章节字节按需懒读取。
     请通过 :func:`open` 或 :func:`open_bytes` 创建实例。
+
+    支持 context manager 协议::
+
+        with unicodex.open("my.ucx") as arc:
+            print(arc.codex.title.main)
+        # arc.close() 已被自动调用
     """
 
     def __init__(
@@ -65,6 +156,32 @@ class UcxArchive:
         self.structure = structure
         self.manifest = manifest
         self.file_path = file_path
+
+    # ------------------------------------------------------------------
+    # Context manager 协议（__enter__ / __exit__）
+    # ------------------------------------------------------------------
+
+    def __enter__(self) -> "UcxArchive":
+        """进入 context manager，返回自身。"""
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:  # type: ignore[type-arg]
+        """退出 context manager，关闭归档释放资源。"""
+        self.close()
+
+    def close(self) -> None:
+        """
+        关闭归档，释放内部引用以便 GC 回收内存。
+
+        此方法幂等：多次调用是安全的。
+        """
+        if self._zip is not None:
+            try:
+                self._zip.close()
+            except Exception:  # noqa: BLE001 - 关闭时忽略错误
+                pass
+            self._zip = None  # type: ignore[assignment]
+        self._data = b""
 
     # ------------------------------------------------------------------
     # 内部：ZIP 条目读取
@@ -170,12 +287,32 @@ class UcxArchive:
     # ------------------------------------------------------------------
 
     def read_chapter_decrypted_with_key(self, file: str, key: bytes) -> bytes:
-        """读 content/{file}（UCXE）并用直接密钥解密。"""
-        return crypto.decrypt_with_key(self.read_chapter(file), key)
+        """
+        读 content/{file} 并用直接密钥解密。
+
+        若章节不是 UCXE 加密容器（前 4 字节不等于 UCXE magic），
+        直接返回原始字节而非抛出 DecryptionError。
+        这与 Rust 参考实现行为一致：非加密章节应当可通过此便捷方法无障碍读取。
+        """
+        data = self.read_chapter(file)
+        if not crypto.is_ucxe(data):
+            # 非加密章节直接返回原始字节。
+            return data
+        return crypto.decrypt_with_key(data, key)
 
     def read_chapter_decrypted_with_passphrase(self, file: str, passphrase: str) -> bytes:
-        """读 content/{file}（UCXE）并用口令解密。"""
-        return crypto.decrypt_with_passphrase(self.read_chapter(file), passphrase)
+        """
+        读 content/{file} 并用口令解密。
+
+        若章节不是 UCXE 加密容器（前 4 字节不等于 UCXE magic），
+        直接返回原始字节而非抛出 DecryptionError。
+        这与 Rust 参考实现行为一致：非加密章节应当可通过此便捷方法无障碍读取。
+        """
+        data = self.read_chapter(file)
+        if not crypto.is_ucxe(data):
+            # 非加密章节直接返回原始字节。
+            return data
+        return crypto.decrypt_with_passphrase(data, passphrase)
 
 
 # ---------------------------------------------------------------------------
@@ -197,6 +334,13 @@ def _parse_archive_bytes(data: bytes, file_path: Optional[str]) -> UcxArchive:
     infos = zf.infolist()
     if not infos:
         raise InvalidFormat("空 ZIP 归档")
+
+    # 1b) Zip-Slip 路径安全验证：对每个 ZIP 条目名调用 validate_safe_path，
+    #     拒绝包含路径遍历、控制字符、Windows 保留名等恶意条目名的归档
+    #    （UCX-FORMAT.md Security Requirements section 3，
+    #     对齐 Rust ucx-types/src/path_safety.rs）。
+    for info in infos:
+        validate_safe_path(info.filename)
 
     # 2) mimetype 必须是第一个条目，trim 后等于 MIMETYPE。
     first = infos[0]
