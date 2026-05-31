@@ -1,5 +1,3 @@
-<!-- SPDX-License-Identifier: MIT -->
-
 English | [中文](README.md)
 
 # unicodex (Python SDK)
